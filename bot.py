@@ -21,6 +21,13 @@ TICKER_MAP = {
     "Сургутнефтегаз": "SNGS", "Татнефть": "TATN", "Новатэк": "NVTK"
 }
 
+# Новый жесткий фильтр: если есть эти слова, новость отбрасывается (даже если есть тикер)
+BLACKLIST = [
+    "как установить", "приложение", "инструкция", "смартфон", "iphone", 
+    "android", "сим-карта", "тариф", "настроить", "обновление по", 
+    "скачать", "регистрация", "вход в личный кабинет", "как получить"
+]
+
 FINANCIAL_CONTEXT = ["акци", "дивиденд", "прибыл", "биржа", "торг", "котиров", "бумаг", "инвест", "рынок", "капитал", "убыток"]
 IGNORE_WORDS = ["Space", "SpaceX", "Nvidia", "NVDA", "Apple", "Tesla", "AAPL", "TSLA", "Amazon", "Microsoft"]
 
@@ -148,11 +155,15 @@ def fetch_russian_news():
                 summary = item.find('description').text if item.find('description') is not None else ''
                 text_to_check = (title + " " + summary).lower()
                 
+                # 1. Проверяем на наличие "мусорных" слов (инструкции, приложения)
+                has_blacklist = any(bl in text_to_check for bl in BLACKLIST)
+                
+                # 2. Проверяем на наличие финансового контекста
                 has_ticker = any(kw.lower() in text_to_check for kw in TICKER_MAP.keys())
                 has_fin_context = any(ctx in text_to_check for ctx in FINANCIAL_CONTEXT)
                 has_ignored = any(ig.lower() in text_to_check for ig in IGNORE_WORDS)
                 
-                if has_ticker and has_fin_context and not has_ignored:
+                if has_ticker and has_fin_context and not has_ignored and not has_blacklist:
                     recent_news.append({"title": title, "link": link, "summary": summary})
         except: pass
     return list({v['title']: v for v in recent_news}.values())
@@ -188,7 +199,10 @@ def format_news_message(news_item: dict):
     interactive_block = "\n\n📊 **А как думаешь ты?**\n👍 — Акция пойдет вверх\n👎 — Акция упадет\nНапиши свой вариант в комментариях! 👇" if has_stock_data else ""
     macro_info = get_macro_info()
     
-    final_text = f"{intro}\n\n«{title}»\n{stock_info}\n{macro_info if macro_info else ''}{interactive_block}{CALL_TO_ACTION}"
+    # Добавляем ссылку на источник в конец поста
+    source_block = f"\n\n🔗 Источник: {link}" if link else ""
+    
+    final_text = f"{intro}\n\n«{title}»\n{stock_info}\n{macro_info if macro_info else ''}{interactive_block}{source_block}{CALL_TO_ACTION}"
     return final_text
 
 def check_market_alerts():
@@ -256,7 +270,6 @@ def main():
     alerts_sent = 0
     for item in new_news:
         text = format_news_message(item)
-        # Публикуем только текст, без картинок
         if post_to_vk_wall(text):
             alerts_sent += 1
             seen_news.add(item['link'])
@@ -279,4 +292,4 @@ if __name__ == "__main__":
     try: main()
     except Exception as e:
         logger.error(f"Ошибка: {e}")
-        os._exit(0)  # Используем os._exit, чтобы бот не зависал
+        os._exit(1)
