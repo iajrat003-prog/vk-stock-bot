@@ -171,14 +171,19 @@ def fetch_russian_news():
 def format_news_message(news_item: dict):
     title = news_item.get("title", "Без заголовка")
     link = news_item.get("link", "")
+    
+    # Анализ тональности делаем по всему тексту, но поиск тикера - только по заголовку
     text_to_check = (title + " " + news_item.get("summary", "")).lower()
+    title_lower = title.lower()
+    
     score = analyze_russian_sentiment(text_to_check)
     
     intro = "Хорошие новости для рынка:" if score > 0 else "Неприятные вести для инвесторов:" if score < 0 else "Свежие новости с рынка:"
     stock_info, has_stock_data = "", False
     
     for name, ticker in TICKER_MAP.items():
-        if name.lower() in text_to_check:
+        # ИЩЕМ ТИКЕР ТОЛЬКО В ЗАГОЛОВКЕ
+        if name.lower() in title_lower:
             price, day_change, month_change, rsi, pe = get_full_stock_info(ticker)
             if price is not None:
                 display_name = "Т-Технологии" if ticker == "T" else name
@@ -198,8 +203,6 @@ def format_news_message(news_item: dict):
             
     interactive_block = "\n\n📊 **А как думаешь ты?**\n👍 — Акция пойдет вверх\n👎 — Акция упадет\nНапиши свой вариант в комментариях! 👇" if has_stock_data else ""
     macro_info = get_macro_info()
-    
-    # Добавляем ссылку на источник в конец поста
     source_block = f"\n\n🔗 Источник: {link}" if link else ""
     
     final_text = f"{intro}\n\n«{title}»\n{stock_info}\n{macro_info if macro_info else ''}{interactive_block}{source_block}{CALL_TO_ACTION}"
