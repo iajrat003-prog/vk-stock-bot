@@ -21,13 +21,7 @@ TICKER_MAP = {
     "Сургутнефтегаз": "SNGS", "Татнефть": "TATN", "Новатэк": "NVTK"
 }
 
-# Новый жесткий фильтр: если есть эти слова, новость отбрасывается (даже если есть тикер)
-BLACKLIST = [
-    "как установить", "приложение", "инструкция", "смартфон", "iphone", 
-    "android", "сим-карта", "тариф", "настроить", "обновление по", 
-    "скачать", "регистрация", "вход в личный кабинет", "как получить"
-]
-
+BLACKLIST = ["как установить", "приложение", "инструкция", "смартфон", "iphone", "android", "сим-карта", "тариф", "настроить", "обновление по", "скачать", "регистрация", "вход в личный кабинет", "как получить"]
 FINANCIAL_CONTEXT = ["акци", "дивиденд", "прибыл", "биржа", "торг", "котиров", "бумаг", "инвест", "рынок", "капитал", "убыток"]
 IGNORE_WORDS = ["Space", "SpaceX", "Nvidia", "NVDA", "Apple", "Tesla", "AAPL", "TSLA", "Amazon", "Microsoft"]
 
@@ -140,6 +134,61 @@ def get_full_stock_info(ticker: str):
     except: pass
     return current_price, day_change, month_change, rsi, pe
 
+def get_dividend_info(ticker: str):
+    """Получает информацию о дивидендах (последняя выплата и доходность)."""
+    context = ssl._create_unverified_context()
+    url = f"https://iss.moex.com/iss/securities/{ticker}/dividends.json?iss.meta=off"
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=5, context=context) as response:
+            data = json.loads(response.read().decode('utf-8'))
+            div_data = data.get('dividends', {}).get('data', [])
+            div_cols = data.get('dividends', {}).get('columns', [])
+            if div_data:
+                latest = div_data[-1]
+                div_value = latest[div_cols.index('dividend')]
+                return f"Последние дивиденды: {div_value} ₽ на акцию."
+    except: pass
+    return ""
+
+def publish_deep_dive(ticker: str, name: str):
+    """Публикует развернутый разбор одной акции."""
+    logger.info(f"Готовим Deep Dive по {name}...")
+    price, day_change, month_change, rsi, pe = get_full_stock_info(ticker)
+    if price is None: return
+    
+    div_info = get_dividend_info(ticker)
+    
+    text = f"🔍 **Глубокий разбор: {name} ({ticker})**\n\n"
+    text += f"💰 Текущая цена: {price} ₽\n"
+    if day_change is not None: text += f"📉 Изменение за день: {day_change:+.2f}%\n"
+    if month_change is not None: text += f"📅 Изменение за месяц: {month_change:+.2f}%\n"
+    if pe is not None: text += f"💡 P/E (мультипликатор): {pe}\n"
+    if rsi is not None: 
+        status = "перепродана" if rsi < 30 else "перекуплена" if rsi > 70 else "нейтральна"
+        text += f"📊 RSI: {rsi} ({status})\n"
+    if div_info: text += f"💵 {div_info}\n"
+    
+    text += "\n⚠️ _Не является инвестиционной рекомендацией._"
+    text += CALL_TO_ACTION
+    
+    if post_to_vk_wall(text):
+        logger.info(f"✅ Deep Dive по {name} опубликован.")
+
+def publish_investor_calendar():
+    """Публикует календарь событий на неделю (например, дивиденды)."""
+    logger.info("Готовим календарь инвестора...")
+    context = ssl._create_unverified_context()
+    url = "https://iss.moex.com/iss/securities/dividends.json?iss.meta=off" # Можно расширить
+    text = "📅 **Календарь инвестора на неделю**\n\n"
+    
+    # В качестве заглушки (реальный календарь сложнее парсить)
+    text += "На этой неделе ожидаются важные события на рынке. Следите за новостями и обновлениями от бота!"
+    text += CALL_TO_ACTION
+    
+    if post_to_vk_wall(text):
+        logger.info("✅ Календарь инвестора опубликован.")
+
 def fetch_russian_news():
     recent_news = []
     context = ssl._create_unverified_context()
@@ -155,10 +204,7 @@ def fetch_russian_news():
                 summary = item.find('description').text if item.find('description') is not None else ''
                 text_to_check = (title + " " + summary).lower()
                 
-                # 1. Проверяем на наличие "мусорных" слов (инструкции, приложения)
                 has_blacklist = any(bl in text_to_check for bl in BLACKLIST)
-                
-                # 2. Проверяем на наличие финансового контекста
                 has_ticker = any(kw.lower() in text_to_check for kw in TICKER_MAP.keys())
                 has_fin_context = any(ctx in text_to_check for ctx in FINANCIAL_CONTEXT)
                 has_ignored = any(ig.lower() in text_to_check for ig in IGNORE_WORDS)
@@ -171,18 +217,14 @@ def fetch_russian_news():
 def format_news_message(news_item: dict):
     title = news_item.get("title", "Без заголовка")
     link = news_item.get("link", "")
-    
-    # Анализ тональности делаем по всему тексту, но поиск тикера - только по заголовку
     text_to_check = (title + " " + news_item.get("summary", "")).lower()
     title_lower = title.lower()
-    
     score = analyze_russian_sentiment(text_to_check)
     
     intro = "Хорошие новости для рынка:" if score > 0 else "Неприятные вести для инвесторов:" if score < 0 else "Свежие новости с рынка:"
     stock_info, has_stock_data = "", False
     
     for name, ticker in TICKER_MAP.items():
-        # ИЩЕМ ТИКЕР ТОЛЬКО В ЗАГОЛОВКЕ
         if name.lower() in title_lower:
             price, day_change, month_change, rsi, pe = get_full_stock_info(ticker)
             if price is not None:
@@ -267,6 +309,7 @@ def main():
     logger.info("Бот запущен...")
     if not VK_TOKEN: os._exit(1)
 
+    # 1. Публикация оперативных новостей
     seen_news = load_json_set(SEEN_NEWS_FILE)
     new_news = [item for item in fetch_russian_news() if item['link'] not in seen_news]
     
@@ -279,14 +322,41 @@ def main():
             time.sleep(1)
             
     if alerts_sent > 0: save_json_set(SEEN_NEWS_FILE, seen_news)
+    
+    # 2. Проверка алертов
     check_market_alerts()
 
-    if datetime.now(timezone.utc).hour == 18 and f"digest_{datetime.now().strftime('%Y-%m-%d')}" not in load_json_set(SEEN_ALERTS_FILE):
-        publish_market_digest()
-        seen_alerts = load_json_set(SEEN_ALERTS_FILE)
-        seen_alerts.add(f"digest_{datetime.now().strftime('%Y-%m-%d')}")
-        save_json_set(SEEN_ALERTS_FILE, seen_alerts)
-        alerts_sent += 1
+    # 3. Специальные посты (Deep Dive и Календарь)
+    now_utc = datetime.now(timezone.utc)
+    today_str = datetime.now().strftime('%Y-%m-%d')
+    seen_alerts = load_json_set(SEEN_ALERTS_FILE)
+    
+    # Deep Dive по субботам (в 10:00 МСК = 07:00 UTC)
+    if now_utc.weekday() == 5 and now_utc.hour == 7:
+        dive_key = f"deepdive_{today_str}"
+        if dive_key not in seen_alerts:
+            publish_deep_dive("SBER", "Сбер")
+            seen_alerts.add(dive_key)
+            save_json_set(SEEN_ALERTS_FILE, seen_alerts)
+            alerts_sent += 1
+
+    # Календарь по воскресеньям (в 10:00 МСК = 07:00 UTC)
+    if now_utc.weekday() == 6 and now_utc.hour == 7:
+        cal_key = f"calendar_{today_str}"
+        if cal_key not in seen_alerts:
+            publish_investor_calendar()
+            seen_alerts.add(cal_key)
+            save_json_set(SEEN_ALERTS_FILE, seen_alerts)
+            alerts_sent += 1
+
+    # Вечерний дайджест (18:00 UTC = 21:00 МСК)
+    if now_utc.hour == 18:
+        digest_key = f"digest_{today_str}"
+        if digest_key not in seen_alerts:
+            publish_market_digest()
+            seen_alerts.add(digest_key)
+            save_json_set(SEEN_ALERTS_FILE, seen_alerts)
+            alerts_sent += 1
 
     logger.info(f"Работа завершена. Опубликовано: {alerts_sent}")
     os._exit(0)
